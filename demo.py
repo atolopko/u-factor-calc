@@ -49,8 +49,8 @@ def main():
     full_df = pd.merge(temp_df, power_df, on='timestamp', how='left').fillna(0)
     print(full_df)
 
-    # 5. Calculate U-Factor
-    print("\n5. Calculating U-Factor...")
+    # 5. Calculate U-Factor (Constant Conditions)
+    print("\n5. Calculating U-Factor (Constant Conditions)...")
     # Expected:
     # Power = 25% of 100k BTU/hr = 25,000 BTU/hr
     # 25,000 BTU/hr = ~7327 Watts
@@ -60,13 +60,41 @@ def main():
     
     results = calculate_u_factor(full_df, surface_area=100)
     
-    print("\n--- Results ---")
+    print("\n--- Results (Constant) ---")
     print(f"Calculated U-Factor (SI): {results['u_factor_si']}")
     print(f"Calculated R-Value (Imperial): {results['r_value_imperial']}")
+    print(f"R-Squared: {results['r_squared']:.4f}")
+    print(f"Intercept: {results['intercept']:.2f} Watts")
     
     expected_u = (0.25 * furnace_btu * 0.293071) / (100 * 20)
     print(f"\nExpected U: {expected_u:.4f}")
     print(f"Actual U:   {results['u_factor_si'].magnitude:.4f}")
+
+    # 5b. Verify Regression with Variable Data
+    print("\n5b. Verifying Regression with Variable Data...")
+    # Scenario:
+    # Area = 100 m2
+    # True U = 2.0 W/m2K
+    # Slope should be U * Area = 200 W/K
+    # Data points:
+    # dT=10 -> P=2000
+    # dT=20 -> P=4000
+    # dT=30 -> P=6000
+    
+    var_df = pd.DataFrame({
+        'indoor_temp': [20, 20, 20],
+        'outdoor_temp': [10, 0, -10], # Deltas: 10, 20, 30
+        'heating_power': [2000, 4000, 6000]
+    })
+    
+    var_results = calculate_u_factor(var_df, surface_area=100)
+    print(f"Variable Data U-Factor: {var_results['u_factor_si']}")
+    print(f"Variable Data R-Squared: {var_results['r_squared']:.4f}")
+    
+    if abs(var_results['u_factor_si'].magnitude - 2.0) < 0.01:
+        print("SUCCESS: Regression correctly identified U-factor from variable data.")
+    else:
+        print("FAILURE: Regression result incorrect.")
 
     # 6. Benchmark Results
     print("\n6. Benchmarking Results...")

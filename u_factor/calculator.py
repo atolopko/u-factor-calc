@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 import pint
+from scipy import stats
 
 ureg = pint.UnitRegistry()
 
@@ -12,7 +13,11 @@ def calculate_u_factor(
     power_unit: str = 'watt'
 ) -> dict:
     """
-    Calculates the U-factor based on time-series data.
+    Calculates the U-factor based on time-series data using Linear Regression.
+    
+    Performs a linear regression of Heating Power vs (Indoor - Outdoor Temp).
+    Slope = U * Area
+    U = Slope / Area
     
     Args:
         df: DataFrame containing 'indoor_temp', 'outdoor_temp', 'heating_power'.
@@ -22,42 +27,75 @@ def calculate_u_factor(
         power_unit: Unit of the power column (default: 'watt').
         
     Returns:
-        Dictionary containing the calculated U-factor and R-value with units.
+        Dictionary containing:
+        - 'u_factor': Calculated U-factor (Quantity)
+        - 'u_factor_si': U-factor in SI units
+        - 'u_factor_imperial': U-factor in Imperial units
+        - 'r_value': Calculated R-value (Quantity)
+        - 'r_value_si': R-value in SI units
+        - 'r_value_imperial': R-value in Imperial units
+        - 'r_squared': The R-squared value of the regression (0 to 1)
+        - 'intercept': The y-intercept of the regression (Watts)
     """
     
-    # Create Quantity objects
+    # Create Quantity objects for Area
     area = surface_area * ureg(surface_area_unit)
     
-    # We calculate the mean values for a steady-state approximation
-    # In a real dynamic scenario, this is more complex, but for this task
-    # we assume average conditions or a long enough period for averaging.
+    # Prepare data for regression
+    # X = Delta T (Indoor - Outdoor)
+    # Y = Heating Power
     
-    avg_in = df['indoor_temp'].mean()
-    avg_out = df['outdoor_temp'].mean()
-    avg_power = df['heating_power'].mean()
+    # Ensure we are working with numeric types
+    df_clean = df.dropna(subset=['indoor_temp', 'outdoor_temp', 'heating_power']).copy()
     
-    # Handle Temperature units carefully (delta vs absolute)
-    # For difference, we can just subtract if they are same scale.
-    # But to be safe with pint:
-    t_in = ureg.Quantity(avg_in, temp_unit)
-    t_out = ureg.Quantity(avg_out, temp_unit)
+    # Calculate Delta T (assuming units are consistent as passed in args)
+    # If units are mixed in the DF, they should be normalized before calling this,
+    # or we handle it here. Assuming inputs are raw numbers in 'temp_unit'.
     
-    # Calculate Delta T
-    # Note: Pint handles temperature differences slightly differently depending on version,
-    # but subtracting two absolute temperatures gives a delta.
-    delta_t = t_in - t_out
+    delta_t_values = df_clean['indoor_temp'] - df_clean['outdoor_temp']
+    power_values = df_clean['heating_power']
     
-    power = avg_power * ureg(power_unit)
-    
-    # Formula: U = P / (A * delta_t)
-    # Check for zero division
-    if delta_t.magnitude == 0:
-        raise ValueError("Average indoor and outdoor temperatures are identical. Cannot calculate U-factor.")
+    if len(df_clean) < 2:
+        raise ValueError("Not enough data points for regression (need at least 2).")
+
+    # Perform Linear Regression
+    # slope, intercept, r_value, p_value, std_err
+    try:
+        slope, intercept, r_value, p_value, std_err = stats.linregress(delta_t_values, power_values)
+        r_squared = r_value**2
+    except ValueError:
+        # Fallback for constant data (variance is 0)
+        # Assume intercept is 0 and calculate slope as mean(y) / mean(x)
+        # This matches the simple average method
+        avg_dt = delta_t_values.mean()
+        avg_p = power_values.mean()
         
-    u_factor = power / (area * delta_t)
+        if avg_dt == 0:
+             raise ValueError("Average Delta T is zero. Cannot calculate U-factor.")
+             
+        slope = avg_p / avg_dt
+        intercept = 0.0
+        r_squared = float('nan') # Undefined for a single point
+        r_value = float('nan')
+    
+    # Calculate U-factor from Slope
+    # Slope (Watts / deg) = U (Watts/m2/K) * Area (m2)
+    # U = Slope / Area
+    
+    # We need to be careful with units for the Slope.
+    # Slope is (Power Unit) / (Temp Unit)
+    # e.g. Watts / degC
+    
+    slope_quantity = slope * ureg(power_unit) / ureg(f"delta_{temp_unit}")
+    
+    u_factor = slope_quantity / area
     
     # R-value is inverse
-    r_value = 1 / u_factor
+    # Handle case where U-factor is 0 or negative (physically impossible but possible in regression of bad data)
+    if u_factor.magnitude <= 0:
+        r_value = float('inf') * ureg('meter**2 * kelvin / watt') # effectively infinite insulation or bad data
+    else:
+        r_value = 1 / u_factor
     
     return {
         'u_factor': u_factor,
@@ -65,5 +103,8 @@ def calculate_u_factor(
         'u_factor_imperial': u_factor.to('BTU / hour / foot**2 / delta_degF'),
         'r_value': r_value,
         'r_value_si': r_value.to('meter**2 * kelvin / watt'),
-        'r_value_imperial': r_value.to('hour * foot**2 * delta_degF / BTU')
+        'r_value_imperial': r_value.to('hour * foot**2 * delta_degF / BTU'),
+        'r_squared': r_squared,
+        'intercept': intercept,
+        'slope': slope
     }
