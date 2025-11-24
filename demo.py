@@ -100,9 +100,9 @@ def main():
     print("\n6. Benchmarking Results...")
     from u_factor.benchmark import get_benchmark_comparison
     
-    # Example: Compare against typical home in NY (Zone 4/5)
+    # Example: Compare against typical home in VT (Zone 6)
     u_val = results['u_factor_si'].magnitude
-    state = "NY"
+    state = "VT"
     
     bench = get_benchmark_comparison(u_val, state=state)
     
